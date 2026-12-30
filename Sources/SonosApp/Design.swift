@@ -31,6 +31,7 @@ enum Palette {
 struct ThinSlider: View {
     @Binding var value: Double
     var range: ClosedRange<Double> = 0...100
+    var step: Double? = nil
     var onEditingChanged: (Bool) -> Void = { _ in }
     var accessibilityTitle: String = "Value"
 
@@ -38,8 +39,7 @@ struct ThinSlider: View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)
             let span = range.upperBound - range.lowerBound
-            let raw = span == 0 ? 0 : (value - range.lowerBound) / span
-            let fraction = CGFloat(min(1, max(0, raw)))
+            let fraction = CGFloat(SliderScale.fraction(value: value, range: range))
             let knobX = min(max(0, width * fraction - 7), width - 14)
             ZStack(alignment: .leading) {
                 Capsule()
@@ -60,7 +60,11 @@ struct ThinSlider: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { gesture in
                         let x = min(max(0, gesture.location.x), width)
-                        value = range.lowerBound + Double(x / width) * span
+                        var next = SliderScale.value(fraction: Double(x / width), range: range)
+                        if let step, step > 0 {
+                            next = (next / step).rounded() * step
+                        }
+                        value = min(range.upperBound, max(range.lowerBound, next))
                         onEditingChanged(true)
                     }
                     .onEnded { _ in

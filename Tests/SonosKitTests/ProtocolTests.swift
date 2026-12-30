@@ -90,6 +90,7 @@ import Glibc
         #expect(speaker.uuid == "RINCON_00112233445501400")
         #expect(speaker.name == "Living Room")
         #expect(speaker.modelName == "Sonos One")
+        #expect(speaker.shortModelName == "One")
         #expect(speaker.isBridge == false)
     }
 

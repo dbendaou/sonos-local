@@ -92,7 +92,9 @@ struct RootView: View {
             QuietButton(systemName: "star", label: "Library") { model.showLibrary = true }
             QuietButton(systemName: "hifispeaker.2", label: "Where is it playing") { model.showGroup = true }
             QuietButton(systemName: "slider.horizontal.3", label: "Room settings") { model.showRoomSettings = true }
-            QuietButton(systemName: "gearshape", label: "Settings") { openSettings() }
+            if roomsCollapsed {
+                QuietButton(systemName: "gearshape", label: "Settings") { openSettings() }
+            }
         }
         .padding(4)
         .background(Palette.card(scheme), in: Capsule())
@@ -133,6 +135,7 @@ struct RoomColumn: View {
     var outputHeight: CGFloat = 34
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -163,9 +166,38 @@ struct RoomColumn: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 24)
                 }
+                .frame(maxHeight: .infinity)
             }
+
+            sidebarSettings
         }
         .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var sidebarSettings: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(Palette.hairline(scheme))
+                .frame(height: 1)
+            Button {
+                openSettings()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Settings")
+                        .font(.system(size: 13, weight: .medium))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Settings")
+            .accessibilityLabel("Settings")
+        }
     }
 
     private var status: String {
@@ -213,6 +245,12 @@ struct RoomCard: View {
                             BatteryReadout(battery: battery)
                         }
                     }
+                    if !group.productLine.isEmpty {
+                        Text(group.productLine)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     Text(group.nowPlaying.statusLine)
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
@@ -235,9 +273,10 @@ struct RoomCard: View {
     }
 
     private func roomAccessibility(_ group: GroupSnapshot) -> String {
+        let product = group.productLine.isEmpty ? "" : ", \(group.productLine)"
         if let battery = group.battery {
-            return "\(group.name), \(battery.accessibilityLabel), \(group.nowPlaying.statusLine)"
+            return "\(group.name)\(product), \(battery.accessibilityLabel), \(group.nowPlaying.statusLine)"
         }
-        return "\(group.name), \(group.nowPlaying.statusLine)"
+        return "\(group.name)\(product), \(group.nowPlaying.statusLine)"
     }
 }

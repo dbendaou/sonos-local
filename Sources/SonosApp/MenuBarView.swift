@@ -154,9 +154,17 @@ struct MenuBarView: View {
                     model.select(room)
                 } label: {
                     HStack(spacing: 6) {
-                        Text(room.name)
-                            .font(.system(size: 13, weight: room.id == selected ? .semibold : .regular))
-                            .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(room.name)
+                                .font(.system(size: 13, weight: room.id == selected ? .semibold : .regular))
+                                .lineLimit(1)
+                            if !room.productLine.isEmpty {
+                                Text(room.productLine)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
                         if let battery = room.battery {
                             BatteryReadout(battery: battery)
                         }
@@ -175,7 +183,7 @@ struct MenuBarView: View {
                     )
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(room.battery.map { "\(room.name), \($0.accessibilityLabel)" } ?? room.name)
+                .accessibilityLabel(room.battery.map { "\(room.name), \(room.productLine), \($0.accessibilityLabel)" } ?? (room.productLine.isEmpty ? room.name : "\(room.name), \(room.productLine)"))
                 .accessibilityHint("Play in this room")
                 .accessibilityAddTraits(room.id == selected ? .isSelected : [])
             }

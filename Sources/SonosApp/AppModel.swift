@@ -251,6 +251,7 @@ final class AppModel {
 
     func setBass(uuid: String, value: Int) { perform { try await self.system.setBass(uuid: uuid, value: value) } }
     func setTreble(uuid: String, value: Int) { perform { try await self.system.setTreble(uuid: uuid, value: value) } }
+    func setBalance(uuid: String, value: Int) { perform { try await self.system.setBalance(uuid: uuid, value: value) } }
     func setLoudness(uuid: String, enabled: Bool) { perform { try await self.system.setLoudness(uuid: uuid, enabled: enabled) } }
     func setFixedOutput(uuid: String, enabled: Bool) { perform { try await self.system.setFixedOutput(uuid: uuid, enabled: enabled) } }
     func setTrueplay(uuid: String, enabled: Bool) { perform { try await self.system.setTrueplay(uuid: uuid, enabled: enabled) } }

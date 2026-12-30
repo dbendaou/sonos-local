@@ -87,16 +87,23 @@ struct RoomSettingsSheet: View {
     @ViewBuilder private var identity: some View {
         if let settings {
             section("Name") {
-                HStack(spacing: 10) {
-                    TextField("Room name", text: $nameDraft)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 16, weight: .semibold))
-                    Button("Save") {
-                        model.rename(uuid: settings.uuid, name: nameDraft)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        TextField("Room name", text: $nameDraft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 16, weight: .semibold))
+                        Button("Save") {
+                            model.rename(uuid: settings.uuid, name: nameDraft)
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 13, weight: .medium))
+                        .disabled(nameDraft.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 13, weight: .medium))
-                    .disabled(nameDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if !productLine(settings).isEmpty {
+                        Text(productLine(settings))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(12)
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.card(scheme)))
@@ -109,10 +116,22 @@ struct RoomSettingsSheet: View {
             section("Sound") {
                 card {
                     if let bass = settings.bass {
-                        commitSlider("Bass", value: bass, range: -10...10) { model.setBass(uuid: settings.uuid, value: $0) }
+                        commitSlider("Bass", value: bass, range: -10...10) { newValue in
+                            self.settings?.bass = newValue
+                            model.setBass(uuid: settings.uuid, value: newValue)
+                        }
                     }
                     if let treble = settings.treble {
-                        commitSlider("Treble", value: treble, range: -10...10) { model.setTreble(uuid: settings.uuid, value: $0) }
+                        commitSlider("Treble", value: treble, range: -10...10) { newValue in
+                            self.settings?.treble = newValue
+                            model.setTreble(uuid: settings.uuid, value: newValue)
+                        }
+                    }
+                    if let balance = settings.balance {
+                        balanceSlider(value: balance) { newValue in
+                            self.settings?.balance = newValue
+                            model.setBalance(uuid: settings.uuid, value: newValue)
+                        }
                     }
                     if settings.loudness != nil {
                         toggleRow("Loudness", \.loudness) { model.setLoudness(uuid: settings.uuid, enabled: $0) }
@@ -120,7 +139,7 @@ struct RoomSettingsSheet: View {
                     if settings.fixedOutput != nil {
                         toggleRow("Fixed volume", \.fixedOutput) { model.setFixedOutput(uuid: settings.uuid, enabled: $0) }
                     }
-                    if settings.bass == nil && settings.treble == nil && settings.loudness == nil && settings.fixedOutput == nil {
+                    if settings.bass == nil && settings.treble == nil && settings.balance == nil && settings.loudness == nil && settings.fixedOutput == nil {
                         Text("This speaker didn’t report tone controls.")
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)
@@ -330,7 +349,7 @@ struct RoomSettingsSheet: View {
         if let settings {
             section("System") {
                 card {
-                    info("Model", settings.modelName.isEmpty ? settings.modelNumber : "\(settings.modelName) \(settings.modelNumber)")
+                    info("Model", modelLabel(settings))
                     info("Software", settings.softwareVersion)
                     info("Hardware", settings.hardwareVersion)
                     info("Serial", settings.serialNumber)
@@ -391,16 +410,33 @@ struct RoomSettingsSheet: View {
     }
 
     private func commitSlider(_ title: String, value: Int, range: ClosedRange<Int>, commit: @escaping (Int) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title).font(.system(size: 14))
-                Spacer()
-                Text("\(value)")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(.secondary)
-            }
-            CommitSlider(value: value, range: range, commit: commit)
-        }
+        CommitSlider(title: title, value: value, range: range, commit: commit)
+    }
+
+    private func balanceSlider(value: Int, commit: @escaping (Int) -> Void) -> some View {
+        CommitSlider(
+            title: "Balance",
+            value: value,
+            range: SpeakerBalance.range,
+            label: { SpeakerBalance.label($0) },
+            leading: "L",
+            trailing: "R",
+            commit: commit
+        )
+    }
+
+    private func productLine(_ settings: RoomSettings) -> String {
+        SpeakerModel.productLine(
+            isStereoPair: settings.isStereoPair,
+            model: SpeakerModel.shortName(displayName: settings.displayName, modelName: settings.modelName)
+        )
+    }
+
+    private func modelLabel(_ settings: RoomSettings) -> String {
+        let short = SpeakerModel.shortName(displayName: settings.displayName, modelName: settings.modelName)
+        if short.isEmpty { return settings.modelNumber }
+        if settings.modelNumber.isEmpty { return short }
+        return "\(short) \(settings.modelNumber)"
     }
 
     private func info(_ title: String, _ value: String) -> some View {
@@ -463,24 +499,82 @@ struct RoomSettingsSheet: View {
 }
 
 private struct CommitSlider: View {
+    var title: String
     @State private var value: Double
     var range: ClosedRange<Int>
+    var label: (Int) -> String
+    var leading: String?
+    var trailing: String?
     var commit: (Int) -> Void
+    @State private var sendTask: Task<Void, Never>?
 
-    init(value: Int, range: ClosedRange<Int>, commit: @escaping (Int) -> Void) {
+    init(
+        title: String,
+        value: Int,
+        range: ClosedRange<Int>,
+        label: @escaping (Int) -> String = { "\($0)" },
+        leading: String? = nil,
+        trailing: String? = nil,
+        commit: @escaping (Int) -> Void
+    ) {
+        self.title = title
         _value = State(initialValue: Double(value))
         self.range = range
+        self.label = label
+        self.leading = leading
+        self.trailing = trailing
         self.commit = commit
     }
 
     var body: some View {
-        ThinSlider(
-            value: $value,
-            range: Double(range.lowerBound)...Double(range.upperBound),
-            onEditingChanged: { editing in
-                if !editing { commit(Int(value.rounded())) }
-            },
-            accessibilityTitle: "Level"
-        )
+        let shown = SliderScale.snapped(value, range: range)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.system(size: 14))
+                Spacer()
+                Text(label(shown))
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                if let leading {
+                    Text(leading)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                ThinSlider(
+                    value: $value,
+                    range: Double(range.lowerBound)...Double(range.upperBound),
+                    step: 1,
+                    onEditingChanged: { editing in
+                        if editing {
+                            scheduleCommit()
+                        } else {
+                            sendTask?.cancel()
+                            commit(SliderScale.snapped(value, range: range))
+                        }
+                    },
+                    accessibilityTitle: title
+                )
+                if let trailing {
+                    Text(trailing)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .onDisappear {
+            sendTask?.cancel()
+            commit(SliderScale.snapped(value, range: range))
+        }
+    }
+
+    private func scheduleCommit() {
+        sendTask?.cancel()
+        sendTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: DebounceLedger.delayNanoseconds)
+            guard !Task.isCancelled else { return }
+            commit(SliderScale.snapped(value, range: range))
+        }
     }
 }

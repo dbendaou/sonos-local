@@ -5,6 +5,7 @@ public struct DiscoveredSpeaker: Equatable, Sendable, Identifiable {
     public var uuid: String
     public var name: String
     public var modelName: String
+    public var displayName: String
     public var modelNumber: String
     public var softwareVersion: String
     public var serialNumber: String
@@ -12,6 +13,10 @@ public struct DiscoveredSpeaker: Equatable, Sendable, Identifiable {
     public var port: Int
     public var isBridge: Bool
     public var isSub: Bool
+
+    public var shortModelName: String {
+        SpeakerModel.shortName(displayName: displayName, modelName: modelName)
+    }
 
     public init(
         uuid: String,
@@ -21,17 +26,19 @@ public struct DiscoveredSpeaker: Equatable, Sendable, Identifiable {
         softwareVersion: String,
         serialNumber: String,
         host: String,
-        port: Int
+        port: Int,
+        displayName: String = ""
     ) {
         self.uuid = uuid
         self.name = name
         self.modelName = modelName
+        self.displayName = displayName
         self.modelNumber = modelNumber
         self.softwareVersion = softwareVersion
         self.serialNumber = serialNumber
         self.host = host
         self.port = port
-        let model = (modelName + " " + modelNumber).lowercased()
+        let model = (modelName + " " + modelNumber + " " + displayName).lowercased()
         self.isBridge = model.contains("bridge") || model.contains("boost")
         self.isSub = model.contains("sub")
     }
@@ -59,6 +66,7 @@ public enum DeviceDescriptionParser {
         }
         let room = device.child("roomName")?.trimmedText ?? ""
         let modelName = device.child("modelName")?.trimmedText ?? ""
+        let displayName = device.child("displayName")?.trimmedText ?? ""
         _ = advertisedName
         let name = RoomName.display(zoneName: room, modelDisplayName: modelName)
         return DiscoveredSpeaker(
@@ -69,7 +77,8 @@ public enum DeviceDescriptionParser {
             softwareVersion: device.child("softwareVersion")?.trimmedText ?? "",
             serialNumber: device.child("serialNum")?.trimmedText ?? "",
             host: fallbackHost,
-            port: fallbackPort
+            port: fallbackPort,
+            displayName: displayName
         )
     }
 }
@@ -84,6 +93,43 @@ public struct ZoneMember: Equatable, Sendable, Identifiable {
     public var softwareVersion: String
     public var isInvisible: Bool
     public var isBridge: Bool
+    public var isSatellite: Bool
+    public var channelMapSet: String
+    public var htSatChanMapSet: String
+
+    /// Bonded pair members, subs, and surrounds are not rooms of their own.
+    public var isHidden: Bool {
+        if isInvisible || isBridge || isSatellite { return true }
+        if ChannelMap.isSecondary(uuid: uuid, map: channelMapSet) { return true }
+        if ChannelMap.isSecondary(uuid: uuid, map: htSatChanMapSet) { return true }
+        return false
+    }
+
+    public init(
+        uuid: String,
+        name: String,
+        host: String,
+        port: Int,
+        icon: String,
+        softwareVersion: String,
+        isInvisible: Bool,
+        isBridge: Bool,
+        isSatellite: Bool = false,
+        channelMapSet: String = "",
+        htSatChanMapSet: String = ""
+    ) {
+        self.uuid = uuid
+        self.name = name
+        self.host = host
+        self.port = port
+        self.icon = icon
+        self.softwareVersion = softwareVersion
+        self.isInvisible = isInvisible
+        self.isBridge = isBridge
+        self.isSatellite = isSatellite
+        self.channelMapSet = channelMapSet
+        self.htSatChanMapSet = htSatChanMapSet
+    }
 }
 
 public struct ZoneGroup: Equatable, Sendable, Identifiable {
@@ -92,7 +138,11 @@ public struct ZoneGroup: Equatable, Sendable, Identifiable {
     public var members: [ZoneMember]
 
     public var visibleMembers: [ZoneMember] {
-        members.filter { !$0.isInvisible && !$0.isBridge }
+        members.filter { !$0.isHidden }
+    }
+
+    public var isStereoPair: Bool {
+        members.contains { ChannelMap.isStereoPair($0.channelMapSet) }
     }
 
     public var displayName: String {
@@ -111,19 +161,12 @@ public enum ZoneGroupParser {
         let root = try XML.parse(trimmed)
         let nodes = root.name == "ZoneGroup" ? [root] : root.descendants(named: "ZoneGroup")
         return nodes.map { group in
-            let members = group.children(named: "ZoneGroupMember").map { member -> ZoneMember in
-                let location = member.attribute("Location") ?? ""
-                let endpoint = endpoint(from: location)
-                return ZoneMember(
-                    uuid: member.attribute("UUID") ?? "",
-                    name: member.attribute("ZoneName") ?? "Room",
-                    host: endpoint?.host ?? "",
-                    port: endpoint?.port ?? 1400,
-                    icon: member.attribute("Icon") ?? "",
-                    softwareVersion: member.attribute("SoftwareVersion") ?? "",
-                    isInvisible: (member.attribute("Invisible") ?? "0") == "1",
-                    isBridge: (member.attribute("IsZoneBridge") ?? "0") == "1"
-                )
+            var members: [ZoneMember] = []
+            for member in group.children(named: "ZoneGroupMember") {
+                members.append(parseMember(member, satellite: false))
+                for satellite in member.children(named: "Satellite") {
+                    members.append(parseMember(satellite, satellite: true))
+                }
             }
             return ZoneGroup(
                 id: group.attribute("ID") ?? (group.attribute("Coordinator") ?? UUID().uuidString),
@@ -131,6 +174,25 @@ public enum ZoneGroupParser {
                 members: members
             )
         }
+    }
+
+    static func parseMember(_ member: XMLElement, satellite: Bool) -> ZoneMember {
+        let location = member.attribute("Location") ?? ""
+        let endpoint = endpoint(from: location)
+        let invisible = (member.attribute("Invisible") ?? (satellite ? "1" : "0")) == "1"
+        return ZoneMember(
+            uuid: member.attribute("UUID") ?? "",
+            name: member.attribute("ZoneName") ?? "Room",
+            host: endpoint?.host ?? "",
+            port: endpoint?.port ?? 1400,
+            icon: member.attribute("Icon") ?? "",
+            softwareVersion: member.attribute("SoftwareVersion") ?? "",
+            isInvisible: invisible || satellite,
+            isBridge: (member.attribute("IsZoneBridge") ?? "0") == "1",
+            isSatellite: satellite,
+            channelMapSet: member.attribute("ChannelMapSet") ?? "",
+            htSatChanMapSet: member.attribute("HTSatChanMapSet") ?? ""
+        )
     }
 
     static func endpoint(from location: String) -> (host: String, port: Int)? {

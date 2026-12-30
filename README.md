@@ -20,13 +20,13 @@ Sonos Local is an independent project. It is not affiliated with Sonos, Inc.
 ## What it does
 
 - Finds speakers with SSDP (`ZonePlayer:1` on `239.255.255.250:1900`) and, on macOS, Bonjour `_sonos._tcp`.
-- Reads the household from `GetZoneGroupState` and shows rooms as cards. Bonded subs, surrounds, and the right side of a stereo pair stay hidden.
+- Reads the household from `GetZoneGroupState` and shows rooms as cards. Bonded subs, surrounds, and the right side of a stereo pair stay hidden, including nested `Satellite` entries. A stereo pair is one room, labeled as such, with a balance control.
 - Now playing: artwork, title, artist, album, source, play / pause / next / previous, seek, shuffle, repeat, crossfade, sleep timer.
 - Group volume and mute on the coordinator, plus each room’s own volume when you group.
 - Group and ungroup rooms. Leaving with the coordinator still selected hands coordination to another room first.
 - Queue: play a row, reorder, remove, clear.
 - Library sheet: Sonos favorites (`FV:2`), playlists (`SQ:` and `A:PLAYLISTS`), line-in and TV (`AI:`), saved radio (`R:0/0`). Play, play next, or add to the queue.
-- Room settings read from the speaker: name, bass, treble, loudness, fixed output, Trueplay on/off, night mode, speech enhancement, surround and sub levels, height, audio delay, status light, button lock, alarms, and system info.
+- Room settings read from the speaker: name, model, bass, treble, balance on a stereo pair, loudness, fixed output, Trueplay on/off, night mode, speech enhancement, surround and sub levels, height, audio delay, status light, button lock, alarms, and system info. EQ sliders update their value while you drag.
 - Event subscriptions on AVTransport, RenderingControl, and ZoneGroupTopology, with polling underneath so a missed notify doesn’t freeze the UI.
 - Menu bar popover: artwork, transport, volume, and room switching. Settings → **Menu bar only** hides the Dock icon (`LSUIElement`-style activation policy) and keeps the popover.
 
@@ -91,7 +91,7 @@ The first launch on macOS may ask for local network access. That permission is w
 
 ### Menu bar
 
-Sonos Local → Settings → Menu Bar, or the gear in the main window. Settings is also Command-comma.
+Sonos Local → Settings → Menu Bar, or the gear at the bottom of the Rooms sidebar. Settings is also Command-comma.
 
 **Show menu bar item** adds or removes the menu bar icon immediately. Turning it off leaves the Dock icon and the window in place.
 
@@ -126,7 +126,7 @@ If you change an action, a parser, or a URI, add a fixture in `Tests/SonosKitTes
 
 ## Verification
 
-Protocol tests cover XML, SOAP envelopes and faults, device descriptions, zone groups (including the escaped XML Sonos returns), DIDL metadata, event `LastChange`, alarms, SSDP responses, play-mode mapping, seek time formatting, queue reorder indexes, local-only artwork URLs, and the notify server on loopback.
+Protocol tests cover XML, SOAP envelopes and faults, device descriptions, zone groups (including the escaped XML Sonos returns), stereo-pair and home-theater bonding, speaker model names, EQ slider mapping, DIDL metadata, event `LastChange`, alarms, SSDP responses, play-mode mapping, seek time formatting, queue reorder indexes, local-only artwork URLs, and the notify server on loopback.
 
 Playback against real speakers was not run in the environment that produced this tree (it is not a Mac, and there is no speaker on its network). On a Mac, `make test`, `make build`, and `make app` are the checks to run, then point the app at a household. With Command Line Tools, use those Make targets so the SDK matches the running macOS.
 

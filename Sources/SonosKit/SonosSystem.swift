@@ -91,10 +91,15 @@ public struct MemberSnapshot: Sendable, Equatable, Identifiable {
     public var port: Int
     public var modelName: String
     public var modelNumber: String
+    public var displayName: String
     public var volume: Int
     public var isMuted: Bool
     public var isCoordinator: Bool
     public var battery: BatteryStatus?
+
+    public var shortModelName: String {
+        SpeakerModel.shortName(displayName: displayName, modelName: modelName)
+    }
 }
 
 public struct GroupSnapshot: Sendable, Equatable, Identifiable {
@@ -108,9 +113,16 @@ public struct GroupSnapshot: Sendable, Equatable, Identifiable {
     public var artworkURL: URL?
     /// https image from a streaming service, used only if `artworkURL` does not load.
     public var artworkFallbackURL: URL?
+    public var isStereoPair: Bool
+    public var modelName: String
 
     public var coordinator: MemberSnapshot? {
         members.first { $0.uuid == coordinatorUUID } ?? members.first
+    }
+
+    /// Model or stereo-pair label shown under the room name.
+    public var productLine: String {
+        SpeakerModel.productLine(isStereoPair: isStereoPair, model: modelName)
     }
 
     /// A battery-powered member of this group, shown on the room card.
@@ -133,6 +145,7 @@ public struct RoomSettings: Sendable, Equatable {
     public var name: String
     public var icon: String
     public var modelName: String
+    public var displayName: String
     public var modelNumber: String
     public var softwareVersion: String
     public var hardwareVersion: String
@@ -146,6 +159,8 @@ public struct RoomSettings: Sendable, Equatable {
     public var muted: Bool
     public var bass: Int?
     public var treble: Int?
+    public var balance: Int?
+    public var isStereoPair: Bool
     public var loudness: Bool?
     public var fixedOutput: Bool?
     public var trueplayAvailable: Bool?
@@ -265,10 +280,13 @@ enum SnapshotBuilder {
         let sourceGroups = groups.isEmpty ? provisional(devices) : groups
         for group in sourceGroups {
             let visible = group.visibleMembers.filter { !$0.uuid.isEmpty }
-            let members = visible.isEmpty ? group.members.filter { !$0.isBridge && !$0.isInvisible } : visible
-            if members.isEmpty { continue }
+            let members = visible.isEmpty ? group.members.filter { !$0.isHidden } : visible
             covered.formUnion(group.members.map { $0.uuid.uppercased() })
-            coveredHosts.formUnion(members.map(\.host).filter { !$0.isEmpty })
+            coveredHosts.formUnion(group.members.map(\.host).filter { !$0.isEmpty })
+            if members.isEmpty { continue }
+            if group.members.contains(where: { $0.uuid.caseInsensitiveCompare(group.coordinatorUUID) == .orderedSame && $0.isHidden }) {
+                continue
+            }
             snapshots.append(snapshot(group: group, members: members, devices: devices, playback: playback, volumes: volumes, groupVolumes: groupVolumes, advertisedNames: advertisedNames, batteries: batteries))
         }
         if !groups.isEmpty {
@@ -319,6 +337,7 @@ enum SnapshotBuilder {
                 port: port,
                 modelName: device?.modelName ?? "",
                 modelNumber: device?.modelNumber ?? "",
+                displayName: device?.displayName ?? "",
                 volume: volume.level,
                 isMuted: volume.muted,
                 isCoordinator: member.uuid == group.coordinatorUUID,
@@ -344,7 +363,9 @@ enum SnapshotBuilder {
             groupVolume: groupVolume.level,
             groupMuted: groupVolume.muted,
             artworkURL: art,
-            artworkFallbackURL: artFallback
+            artworkFallbackURL: artFallback,
+            isStereoPair: group.isStereoPair,
+            modelName: coordinator?.shortModelName ?? ""
         )
     }
 }
@@ -723,6 +744,7 @@ public actor SonosSystem {
         async let muted = client.muted()
         async let bass = optional { try await client.bass() }
         async let treble = optional { try await client.treble() }
+        async let balance = optional { try await client.balance() }
         async let loudness = optional { try await client.loudness() }
         async let fixed = optional { try await client.outputFixed() }
         async let trueplay = optional { try await client.trueplay() }
@@ -750,11 +772,16 @@ public actor SonosSystem {
         }
         let mode = playback[coordinator]?.playMode
         let tuning = await trueplay
+        let pair = groups.first { group in
+            group.members.contains { $0.uuid.caseInsensitiveCompare(uuid) == .orderedSame }
+        }?.isStereoPair ?? false
+        let channelBalance = await balance
         return RoomSettings(
             uuid: uuid,
             name: attributes["CurrentZoneName"] ?? device?.name ?? "",
             icon: attributes["CurrentIcon"] ?? "",
             modelName: device?.modelName ?? "",
+            displayName: device?.displayName ?? "",
             modelNumber: device?.modelNumber ?? "",
             softwareVersion: info["DisplaySoftwareVersion"] ?? info["SoftwareVersion"] ?? device?.softwareVersion ?? "",
             hardwareVersion: info["HardwareVersion"] ?? "",
@@ -768,6 +795,8 @@ public actor SonosSystem {
             muted: (try? await muted) ?? (volumes[uuid]?.muted ?? false),
             bass: await bass,
             treble: await treble,
+            balance: pair ? channelBalance.map { SpeakerBalance.position(left: $0.left, right: $0.right) } : nil,
+            isStereoPair: pair,
             loudness: await loudness,
             fixedOutput: await fixed,
             trueplayAvailable: tuning?.available,
@@ -812,6 +841,11 @@ public actor SonosSystem {
 
     public func setTreble(uuid: String, value: Int) async throws {
         try await tryClient(uuid).setTreble(value)
+    }
+
+    public func setBalance(uuid: String, value: Int) async throws {
+        let channels = SpeakerBalance.channels(position: value)
+        try await tryClient(uuid).setBalance(left: channels.left, right: channels.right)
     }
 
     public func setLoudness(uuid: String, enabled: Bool) async throws {
@@ -1005,9 +1039,26 @@ public actor SonosSystem {
             let client = SpeakerClient(host: device.host, port: device.port, uuid: device.uuid, soap: soap)
             if let groups = try? await client.zoneGroups(), !groups.isEmpty {
                 self.groups = groups
+                await ingestMissingMembers()
                 await repairPlaceholderNames()
                 return
             }
+        }
+    }
+
+    /// Topology can list a bonded speaker that discovery has not described yet.
+    private func ingestMissingMembers() async {
+        let locations = groups.flatMap(\.members).compactMap { member -> String? in
+            guard !member.uuid.isEmpty, !member.host.isEmpty else { return nil }
+            if devices[member.uuid] != nil { return nil }
+            if devices.values.contains(where: { $0.uuid.caseInsensitiveCompare(member.uuid) == .orderedSame }) {
+                return nil
+            }
+            let port = member.port == 0 ? 1400 : member.port
+            return "http://\(member.host):\(port)/xml/device_description.xml"
+        }
+        if !locations.isEmpty {
+            await ingest(locations: locations)
         }
     }
 
@@ -1224,12 +1275,30 @@ public actor SonosSystem {
         return try tryClient(uuid)
     }
 
-    private func tryClient(_ uuid: String) throws -> SpeakerClient {
-        if let device = devices[uuid] {
-            return SpeakerClient(host: device.host, port: device.port, uuid: uuid, soap: soap)
+    /// Playback, volume, and EQ for a bonded satellite go to the visible coordinator.
+    private func controlUUID(_ uuid: String) -> String {
+        for group in groups {
+            guard let member = group.members.first(where: { $0.uuid.caseInsensitiveCompare(uuid) == .orderedSame }) else {
+                continue
+            }
+            if member.isHidden || (group.isStereoPair && member.uuid.caseInsensitiveCompare(group.coordinatorUUID) != .orderedSame) {
+                return group.coordinatorUUID
+            }
+            return uuid
         }
-        if let member = groups.flatMap(\.members).first(where: { $0.uuid == uuid }), !member.host.isEmpty {
-            return SpeakerClient(host: member.host, port: member.port, uuid: uuid, soap: soap)
+        return uuid
+    }
+
+    private func tryClient(_ uuid: String) throws -> SpeakerClient {
+        let target = controlUUID(uuid)
+        if let device = devices[target] ?? devices[uuid] {
+            return SpeakerClient(host: device.host, port: device.port, uuid: device.uuid, soap: soap)
+        }
+        if let member = groups.flatMap(\.members).first(where: { $0.uuid.caseInsensitiveCompare(target) == .orderedSame }), !member.host.isEmpty {
+            return SpeakerClient(host: member.host, port: member.port, uuid: member.uuid, soap: soap)
+        }
+        if let member = groups.flatMap(\.members).first(where: { $0.uuid.caseInsensitiveCompare(uuid) == .orderedSame }), !member.host.isEmpty {
+            return SpeakerClient(host: member.host, port: member.port, uuid: member.uuid, soap: soap)
         }
         throw SonosError(message: "That speaker is not on the network.")
     }

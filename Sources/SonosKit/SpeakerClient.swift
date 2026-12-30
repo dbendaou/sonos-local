@@ -269,6 +269,30 @@ public struct SpeakerClient: Sendable {
         _ = try await call(.renderingControl, "SetTreble", instance([("DesiredTreble", String(clamp(value, -10, 10)))]))
     }
 
+    public func channelVolume(_ channel: String) async throws -> Int {
+        let values = try await call(.renderingControl, "GetVolume", instance([("Channel", channel)]))
+        return clamp(Int(values["CurrentVolume"] ?? "") ?? 0, 0, 100)
+    }
+
+    public func setChannelVolume(_ value: Int, channel: String) async throws {
+        _ = try await call(.renderingControl, "SetVolume", instance([
+            ("Channel", channel),
+            ("DesiredVolume", String(clamp(value, 0, 100))),
+        ]))
+    }
+
+    /// LF and RF channel volumes. Throws when the speaker has no stereo channels.
+    public func balance() async throws -> (left: Int, right: Int) {
+        async let left = channelVolume("LF")
+        async let right = channelVolume("RF")
+        return (try await left, try await right)
+    }
+
+    public func setBalance(left: Int, right: Int) async throws {
+        try await setChannelVolume(left, channel: "LF")
+        try await setChannelVolume(right, channel: "RF")
+    }
+
     public func loudness() async throws -> Bool {
         let values = try await call(.renderingControl, "GetLoudness", instance([("Channel", "Master")]))
         return values["CurrentLoudness"] == "1"
